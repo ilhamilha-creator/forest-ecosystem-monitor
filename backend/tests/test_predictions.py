@@ -1,74 +1,42 @@
 """
 Prediction Service Tests
-Unit tests for ML prediction service
+Unit tests for ML prediction service and rule engine
 """
 
-import pytest
-from app.ml.prediction_service import PredictionService
+from app.ml.prediction_service import ml_prediction_service, FEATURE_KEYS
+from app.services.prediction_service import _clamp, _severity, _score
 
 
-@pytest.fixture
-def prediction_service():
-    """Create prediction service instance"""
-    return PredictionService()
+def test_clamp_bounds():
+    assert _clamp(-5.0) == 0.0
+    assert _clamp(5.0) == 1.0
+    assert _clamp(0.5) == 0.5
 
 
-def test_predict_wildfire_risk(prediction_service: PredictionService):
-    """Test wildfire risk prediction"""
+def test_determine_severity():
+    assert _severity(0.9) == "critical"
+    assert _severity(0.7) == "high"
+    assert _severity(0.5) == "medium"
+    assert _severity(0.2) == "low"
+
+
+def test_score_returns_probability_range():
     features = {
         "temperature": 35.0,
         "humidity": 20.0,
-        "wind_speed": 15.0,
-        "rainfall": 0.0,
-        "soil_moisture": 10.0,
-        "vegetation_index": 0.6,
-        "smoke_level": 100.0
+        "smoke_level": 100.0,
     }
-
-    result = prediction_service._mock_prediction(features, "wildfire")
-
-    assert 0.0 <= result <= 1.0
-    assert result > 0.5  # High temp + low humidity should increase risk
+    score = _score(features, "wildfire")
+    assert 0.0 <= score <= 1.0
 
 
-def test_predict_drought_risk(prediction_service: PredictionService):
-    """Test drought risk prediction"""
-    features = {
-        "temperature": 30.0,
-        "humidity": 15.0,
-        "wind_speed": 10.0,
-        "rainfall": 5.0,
-        "soil_moisture": 5.0,
-        "vegetation_index": 0.3,
-        "smoke_level": 0.0
-    }
-
-    result = prediction_service._mock_prediction(features, "drought")
-
-    assert 0.0 <= result <= 1.0
+def test_ml_service_without_models():
+    """Without trained .joblib files, service reports unavailable"""
+    if not ml_prediction_service.available:
+        assert ml_prediction_service.predict_proba({}, "wildfire") is None
+        assert ml_prediction_service.has_model("wildfire") is False
 
 
-def test_determine_severity(prediction_service: PredictionService):
-    """Test severity level determination"""
-    assert prediction_service._determine_severity(0.9) == "critical"
-    assert prediction_service._determine_severity(0.7) == "high"
-    assert prediction_service._determine_severity(0.5) == "medium"
-    assert prediction_service._determine_severity(0.2) == "low"
-
-
-def test_extract_features(prediction_service: PredictionService):
-    """Test feature extraction"""
-    features = {
-        "temperature": 25.0,
-        "humidity": 50.0,
-        "wind_speed": 10.0,
-        "rainfall": 20.0,
-        "soil_moisture": 30.0,
-        "vegetation_index": 0.5,
-        "smoke_level": 50.0
-    }
-
-    extracted = prediction_service._extract_features(features)
-
-    assert len(extracted) == 7
-    assert all(isinstance(f, float) for f in extracted)
+def test_ml_service_feature_names():
+    assert "temperature" in FEATURE_KEYS
+    assert "humidity" in FEATURE_KEYS

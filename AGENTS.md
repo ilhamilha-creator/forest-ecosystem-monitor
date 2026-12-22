@@ -7,10 +7,10 @@ Enterprise-grade platform for forest ecosystem monitoring with AI and IoT integr
 **Tech Stack:**
 - Backend: FastAPI (Python 3.11+)
 - Frontend: Next.js 14 + TypeScript + shadcn/ui
-- Database: PostgreSQL 15 + PostGIS + Redis
-- ML: Scikit-learn, XGBoost, TensorFlow
+- Database: PostgreSQL 15 + PostGIS + Redis (SQLite for local dev)
+- ML: Scikit-learn (RandomForest per disaster type) + rule-based fallback
 - IoT: MQTT (Mosquitto)
-- Chatbot: LangChain + OpenAI
+- Chatbot: LangChain + multi-provider LLM (OpenAI / xAI Grok / Groq / Gemini / Ollama)
 - Infrastructure: Docker + Docker Compose
 
 ## Quick Start Commands
@@ -18,24 +18,27 @@ Enterprise-grade platform for forest ecosystem monitoring with AI and IoT integr
 ### Development
 
 ```bash
-# Backend
+# Backend (SQLite dev.db by default - no external DB needed)
 cd backend
 python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
+venv\Scripts\activate          # Windows
 pip install -r requirements.txt
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload --port 8000
 
 # Frontend
 cd frontend
 npm install
-npm run dev
+npm run dev -- -p 3001         # port 3001 (3000 may be occupied)
 
 # Database Migrations
 cd backend
 alembic upgrade head
 
-# Docker (All services)
-docker-compose up -d
+# All services (production stack)
+cp .env.prod.example .env.prod   # fill in secrets
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
+
+# Or simply double-click start.bat at repo root for local dev
 ```
 
 ### Testing
@@ -152,11 +155,16 @@ MQTT_BROKER_URL=mqtt://localhost:1883
 MQTT_USERNAME=mqtt_user
 MQTT_PASSWORD=mqtt_password
 
-# OpenAI (for chatbot)
+# LLM provider - first configured key wins (priority: openai > xai > groq > gemini > ollama)
+# Or force one with: LLM_PROVIDER=groq
 OPENAI_API_KEY=sk-...
+XAI_API_KEY=xai-...
+GROQ_API_KEY=gsk_...
+GEMINI_API_KEY=AIza...
+# OLLAMA_BASE_URL=http://localhost:11434   # local, no key needed
+GROQ_MODEL=openai/gpt-oss-120b             # free Groq model
 
-# Mapbox (for maps)
-MAPBOX_TOKEN=pk.eyJ1Ij...
+# Maps: Leaflet + OpenStreetMap - NO token required
 ```
 
 ## Database Schema
@@ -209,9 +217,10 @@ MAPBOX_TOKEN=pk.eyJ1Ij...
 ## ML Models
 
 ### Current Models:
-1. **Random Forest** - General purpose predictions
-2. **XGBoost** - Gradient boosting for better accuracy
-3. **LSTM** - Time series forecasting (future)
+1. **Random Forest** (per disaster type) - trained via `scripts/train_model.py` into `models/*.joblib`
+2. **Rule engine** (`rules_v1`) - always-available fallback when no model is trained
+
+Future: XGBoost, LSTM time-series forecasting
 
 ### Disaster Types:
 - Wildfire (incendie)
@@ -294,13 +303,13 @@ Endpoint: `ws://localhost:8000/api/v1/ws/sensor-updates`
 ## Common Issues & Solutions
 
 ### Issue: Database connection fails
-**Solution**: Check DATABASE_URL in .env, ensure PostgreSQL is running
+**Solution**: Dev uses SQLite (`dev.db`) by default - unset/comment `DATABASE_URL` in `backend/.env`. For Postgres, ensure it's running and `DATABASE_URL` points to it
 
 ### Issue: MQTT connection fails
 **Solution**: Verify Mosquitto is running, check MQTT_BROKER_URL
 
-### Issue: OpenAI API errors
-**Solution**: Ensure OPENAI_API_KEY is valid and has credits
+### Issue: Chatbot falls back to canned responses
+**Solution**: Set any LLM key (`GROQ_API_KEY`, `OPENAI_API_KEY`, ...) in `backend/.env` and restart. Check `/api/v1/admin/system/health`
 
 ### Issue: Frontend can't connect to backend
 **Solution**: Check NEXT_PUBLIC_API_URL in frontend .env

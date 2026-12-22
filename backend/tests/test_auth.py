@@ -16,8 +16,7 @@ def test_register_success(client: TestClient):
             "email": "test@example.com",
             "username": "testuser",
             "password": "SecurePass123",
-            "full_name": "Test User",
-            "role": "agent"
+            "full_name": "Test User"
         }
     )
     assert response.status_code == 201

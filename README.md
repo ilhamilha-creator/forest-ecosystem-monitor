@@ -38,21 +38,21 @@ forest-ecosystem-monitor/
 
 ### Backend
 - **Framework**: FastAPI (Python 3.11+)
-- **Base de données**: PostgreSQL 15 + PostGIS (spatial)
+- **Base de données**: PostgreSQL 15 + PostGIS (SQLite en dev local)
 - **Cache**: Redis 7
 - **MQTT Broker**: Mosquitto
-- **ML**: Scikit-learn, XGBoost, TensorFlow
-- **Chatbot**: LangChain + OpenAI
-- **Auth**: JWT + OAuth2
+- **ML**: Scikit-learn RandomForest (par type de désastre) + moteur de règles
+- **Chatbot**: LangChain + LLM multi-provider (OpenAI, Grok/xAI, Groq, Gemini, Ollama)
+- **Auth**: JWT + refresh tokens, RBAC (admin/researcher/agent)
+- **Cartes**: Leaflet + OpenStreetMap (sans token)
 
 ### Frontend
 - **Framework**: Next.js 14 (App Router)
 - **Language**: TypeScript
-- **UI Library**: shadcn/ui + Tailwind CSS
-- **Maps**: Mapbox GL JS / Leaflet
-- **Charts**: Recharts
+- **UI Library**: Tailwind CSS + composants custom
+- **Maps**: Leaflet + OpenStreetMap
 - **State**: Zustand
-- **Forms**: React Hook Form + Zod
+- **Temps réel**: WebSocket (useSensorUpdates)
 
 ### Infrastructure
 - **Containerization**: Docker + Docker Compose
@@ -73,22 +73,25 @@ forest-ecosystem-monitor/
 git clone <repository-url>
 cd forest-ecosystem-monitor
 
-# Lancer avec Docker (recommandé)
-docker-compose up -d
+# Lancer avec Docker (production stack)
+cp .env.prod.example .env.prod   # remplir les secrets
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
 
-# Ou développement local
-# Backend
+# Ou développement local : double-cliquer start.bat (backend :8000 + frontend :3001)
+# Backend (SQLite dev.db par défaut - aucune DB externe requise)
 cd backend
 python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
+venv\Scripts\activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-uvicorn app.main:app --reload
+uvicorn app.main:app --reload --port 8000
 
 # Frontend
 cd frontend
 npm install
-npm run dev
+npm run dev -- -p 3001
 ```
+
+Comptes de démo : `admin` / `AdminPass123!` (seed via `backend/scripts/seed_dev.py`)
 
 ## 🔧 Configuration
 
@@ -97,25 +100,29 @@ npm run dev
 Créer `.env` à la racine:
 
 ```env
-# Database
-DATABASE_URL=postgresql://user:password@localhost:5432/forest_monitor
+# Database - SQLite par défaut en dev (backend/dev.db)
+# Décommenter pour PostgreSQL:
+# DATABASE_URL=postgresql+asyncpg://user:pass@localhost:5432/forest_monitor
 REDIS_URL=redis://localhost:6379/0
 
 # JWT
-SECRET_KEY=your-secret-key
+SECRET_KEY=your-secret-key            # ouvrir rand -hex 32
 ALGORITHM=HS256
 ACCESS_TOKEN_EXPIRE_MINUTES=30
 
 # MQTT
 MQTT_BROKER_URL=mqtt://localhost:1883
-MQTT_USERNAME=mqtt_user
-MQTT_PASSWORD=mqtt_password
 
-# OpenAI (Chatbot)
-OPENAI_API_KEY=your-openai-key
+# LLM Chatbot - le premier provider configuré est utilisé
+# (priorité: OPENAI > XAI > GROQ > GEMINI > OLLAMA, ou LLM_PROVIDER=groq)
+GROQ_API_KEY=gsk_...                  # gratuit: console.groq.com
+GROQ_MODEL=openai/gpt-oss-120b
+# OPENAI_API_KEY=sk-...
+# XAI_API_KEY=xai-...
+# GEMINI_API_KEY=AIza...
+# OLLAMA_BASE_URL=http://localhost:11434  # 100% local, sans clé
 
-# Mapbox (Maps)
-NEXT_PUBLIC_MAPBOX_TOKEN=your-mapbox-token
+# Cartes: Leaflet + OpenStreetMap - aucun token requis
 ```
 
 ## 🎯 Fonctionnalités
@@ -132,28 +139,27 @@ NEXT_PUBLIC_MAPBOX_TOKEN=your-mapbox-token
 - ✅ WebSocket pour live updates
 
 ### 3. Module Prédiction IA
-- ✅ Multi-modèles: XGBoost, Random Forest, LSTM
-- ✅ AutoML pour optimisation
-- ✅ Scores de probabilité par catastrophe
-- ✅ Mise à jour automatique
+- ✅ RandomForest par type de désastre (entraîné via `scripts/train_model.py`)
+- ✅ Moteur de règles de fallback (`rules_v1`) toujours disponible
+- ✅ Scores de probabilité + sévérité + confiance, persistés en DB
+- ✅ Broadcast WebSocket à chaque prédiction
 
 ### 4. Module Visualisation
-- ✅ Cartes interactives (PostGIS)
-- ✅ Heatmaps des risques
-- ✅ Graphiques temps réel
-- ✅ Scénarios de simulation
+- ✅ Carte interactive Leaflet/OpenStreetMap (marqueurs par type de capteur)
+- ✅ Dashboard 6 onglets : Vue d'ensemble, Capteurs, Prédictions, Alertes, Carte, Chatbot
+- ✅ KPIs temps réel + badge Live WebSocket
+- ✅ Page `/admin` : stats, santé système, gestion utilisateurs (admin uniquement)
 
 ### 5. Chatbot Intelligent
-- ✅ LangChain + RAG
-- ✅ Multi-langue (FR, EN, ES)
-- ✅ FAQ environnementale
-- ✅ Recommandations personnalisées
+- ✅ Vraie IA via LLM (Groq configuré par défaut - gratuit)
+- ✅ Conversations persistées en DB + anti-IDOR
+- ✅ Réponses fondées sur les données live (capteurs, alertes, risques)
+- ✅ Multi-langue (FR, EN, ES) + fallback hors-ligne par mots-clés
 
 ### 6. Module Administration
-- ✅ Dashboard global
-- ✅ Gestion utilisateurs/capteurs
-- ✅ Monitoring système
-- ✅ Logs et audit
+- ✅ Dashboard stats global (`/admin/dashboard`)
+- ✅ Santé système : DB, Redis, MQTT (`/admin/system/health`)
+- ✅ Gestion utilisateurs : rôles, activation/désactivation
 
 ## 🧪 Tests
 
@@ -178,23 +184,15 @@ Une fois démarré, accéder à:
 ### Docker Production
 
 ```bash
-docker-compose -f docker-compose.prod.yml up -d
+cp .env.prod.example .env.prod   # remplir les secrets
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
 ```
 
-### Cloud (AWS/GCP)
+Stack : PostgreSQL+PostGIS, Redis, Mosquitto, backend (gunicorn+uvicorn), frontend (Next.js standalone). CI GitHub Actions : `.github/workflows/ci.yml`.
 
-Le projet est configuré pour être déployé sur:
-- AWS ECS / EKS
-- Google Cloud Run
-- Azure Container Instances
+## 📊 Screenshots
 
-Voir `docs/deployment.md` pour les détails.
-
-## 📈 Monitoring
-
-- **Backend**: Prometheus + Grafana
-- **Logs**: ELK Stack ou CloudWatch
-- **Uptime**: UptimeRobot / Pingdom
+Voir `docs/screenshots/` — 12 captures réelles de l'application (landing, auth, dashboard, carte, chatbot, admin).
 
 ## 🔒 Sécurité
 
@@ -207,7 +205,7 @@ Voir `docs/deployment.md` pour les détails.
 
 ## 🤝 Contributing
 
-Voir `CONTRIBUTING.md` pour les guidelines.
+Issues et PRs bienvenus sur GitHub. Voir `AGENTS.md` pour le guide technique complet.
 
 ## 📄 License
 

@@ -7,17 +7,22 @@ import asyncio
 from typing import Generator, AsyncGenerator
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
+from sqlalchemy.pool import StaticPool
 from httpx import AsyncClient
 
 from app.main import app
 from app.core.database import Base, get_db
-from app.core.config import settings
 
-# Test database URL
-TEST_DATABASE_URL = "postgresql+asyncpg://postgres:postgres@localhost:5432/forest_monitor_test"
+# In-memory SQLite: works everywhere (no external Postgres needed)
+TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
-# Create test engine
-test_engine = create_async_engine(TEST_DATABASE_URL, echo=False)
+# StaticPool keeps a single shared in-memory DB across connections
+test_engine = create_async_engine(
+    TEST_DATABASE_URL,
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+    echo=False,
+)
 TestSessionLocal = async_sessionmaker(test_engine, expire_on_commit=False)
 
 
@@ -79,8 +84,7 @@ def auth_headers(client: TestClient) -> dict:
         json={
             "email": "test@example.com",
             "username": "testuser",
-            "password": "SecurePass123",
-            "role": "agent"
+            "password": "SecurePass123"
         }
     )
 
@@ -98,18 +102,26 @@ def auth_headers(client: TestClient) -> dict:
 
 
 @pytest.fixture
-def admin_auth_headers(client: TestClient) -> dict:
+async def admin_auth_headers(client: TestClient, db_session: AsyncSession) -> dict:
     """Create admin user and return headers"""
-    # Register admin
+    # Register (public registration always creates AGENT - no role escalation)
     client.post(
         "/api/v1/auth/register",
         json={
             "email": "admin@example.com",
             "username": "admin",
-            "password": "AdminPass123",
-            "role": "admin"
+            "password": "AdminPass123"
         }
     )
+
+    # Promote to admin directly in DB (simulates admin-created account)
+    from sqlalchemy import update
+    from app.models.user import User, UserRole
+
+    await db_session.execute(
+        update(User).where(User.username == "admin").values(role=UserRole.ADMIN)
+    )
+    await db_session.commit()
 
     # Login
     response = client.post(
