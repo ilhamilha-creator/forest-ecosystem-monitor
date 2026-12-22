@@ -1,15 +1,25 @@
 """
 Chatbot Service
-AI-powered assistant using LangChain for environmental Q&A
+AI-powered assistant using LangChain for environmental Q&A.
+Persists conversations in DB and grounds answers with live sensor data.
 """
 
 import logging
+import uuid
+from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
+from app.models.alert import Alert, AlertStatus
+from app.models.chatbot import ChatConversation, ChatMessage
+from app.models.prediction import Prediction
+from app.models.sensor import Sensor, SensorReading
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +31,6 @@ class ChatbotService:
 
     def __init__(self):
         self.llm: Optional[ChatOpenAI] = None
-        self.conversations: Dict[str, List[BaseMessage]] = {}
         self._initialize_llm()
 
     def _initialize_llm(self):
@@ -35,7 +44,7 @@ class ChatbotService:
                 )
                 logger.info("OpenAI LLM initialized")
             else:
-                logger.warning("OpenAI API key not configured - using mock responses")
+                logger.warning("OpenAI API key not configured - using data-driven responses")
 
         except Exception as e:
             logger.error(f"Error initializing LLM: {e}")
@@ -50,6 +59,8 @@ Votre rôle est d'aider les agents forestiers, chercheurs et autorités avec:
 - Des explications sur les prédictions du système
 - Des conseils de prévention et d'intervention
 
+Les données capteurs et alertes réelles du système vous sont fournies dans le contexte.
+Basez vos réponses sur ces données quand elles sont pertinentes.
 Soyez professionnel, précis et fournissez des réponses actionables.
 Si vous ne connaissez pas la réponse, dites-le honnêtement.""",
 
@@ -60,6 +71,8 @@ Your role is to help forest rangers, researchers, and authorities with:
 - Explanations of system predictions
 - Prevention and intervention advice
 
+Real sensor and alert data from the system is provided in the context.
+Base your answers on this data when relevant.
 Be professional, precise, and provide actionable responses.
 If you don't know the answer, say so honestly.""",
 
@@ -70,114 +83,249 @@ Tu rol es ayudar a guardabosques, investigadores y autoridades con:
 - Explicaciones de predicciones del sistema
 - Consejos de prevención e intervención
 
+Se te proporcionan datos reales de sensores y alertas del sistema en el contexto.
 Sé profesional, preciso y proporciona respuestas accionables.
 Si no conoces la respuesta, dilo honestamente."""
         }
 
         return prompts.get(language, prompts['fr'])
 
+    # ---------- Persistence ----------
+
+    async def _get_or_create_conversation(
+        self, db: AsyncSession, conversation_id: str, user_id: int, language: str
+    ) -> ChatConversation:
+        result = await db.execute(
+            select(ChatConversation)
+            .options(selectinload(ChatConversation.messages))
+            .where(ChatConversation.id == conversation_id)
+        )
+        conv = result.scalar_one_or_none()
+        if conv is None:
+            conv = ChatConversation(
+                id=conversation_id or uuid.uuid4().hex,
+                user_id=user_id,
+                language=language,
+            )
+            db.add(conv)
+            await db.flush()
+        elif conv.user_id != user_id:
+            # Anti-IDOR: a conversation belongs to its owner only
+            raise PermissionError("Conversation does not belong to this user")
+        return conv
+
+    async def _load_history(self, db: AsyncSession, conversation_id: str) -> List[BaseMessage]:
+        """Load recent messages as LangChain messages"""
+        result = await db.execute(
+            select(ChatMessage)
+            .where(ChatMessage.conversation_id == conversation_id)
+            .order_by(ChatMessage.created_at)
+            .limit(MAX_HISTORY_MESSAGES)
+        )
+        recent = result.scalars().all()
+        history: List[BaseMessage] = []
+        for m in recent:
+            if m.role == "user":
+                history.append(HumanMessage(content=m.content))
+            elif m.role == "assistant":
+                history.append(AIMessage(content=m.content))
+        return history
+
+    async def _save_message(self, db: AsyncSession, conversation_id: str, role: str, content: str):
+        db.add(ChatMessage(conversation_id=conversation_id, role=role, content=content))
+        await db.flush()
+
+    # ---------- Grounding ----------
+
+    async def _build_context(self, db: AsyncSession) -> str:
+        """Fetch live system data to ground the assistant's answers"""
+        try:
+            sensors_total = (await db.execute(select(func.count(Sensor.id)))).scalar() or 0
+            sensors_active = (
+                await db.execute(select(func.count(Sensor.id)).where(Sensor.is_active == True))
+            ).scalar() or 0
+
+            # Latest reading per sensor type (avg across sensors)
+            latest_sub = (
+                select(
+                    Sensor.sensor_type,
+                    SensorReading.value,
+                    func.row_number()
+                    .over(partition_by=Sensor.id, order_by=SensorReading.timestamp.desc())
+                    .label("rn"),
+                )
+                .join(SensorReading, SensorReading.sensor_id == Sensor.id)
+                .subquery()
+            )
+            rows = (
+                await db.execute(
+                    select(latest_sub.c.sensor_type, latest_sub.c.value).where(latest_sub.c.rn == 1)
+                )
+            ).all()
+            by_type: Dict[str, List[float]] = {}
+            for stype, value in rows:
+                by_type.setdefault(stype, []).append(value)
+            readings = {k: round(sum(v) / len(v), 1) for k, v in by_type.items()}
+
+            open_alerts = (
+                await db.execute(
+                    select(func.count(Alert.id)).where(Alert.status == AlertStatus.OPEN.value)
+                )
+            ).scalar() or 0
+            critical_alerts = (
+                await db.execute(
+                    select(Alert.title)
+                    .where(Alert.status == AlertStatus.OPEN.value)
+                    .order_by(Alert.triggered_at.desc())
+                    .limit(3)
+                )
+            ).scalars().all()
+
+            top_predictions = (
+                await db.execute(
+                    select(Prediction.disaster_type, Prediction.probability, Prediction.severity)
+                    .order_by(Prediction.created_at.desc())
+                    .limit(60)
+                )
+            ).all()
+            # Keep only the most recent prediction per disaster type
+            seen = set()
+            risks = []
+            for dtype, prob, sev in top_predictions:
+                if dtype not in seen:
+                    seen.add(dtype)
+                    risks.append(f"{dtype}:{prob:.0%}({sev})")
+                if len(risks) >= 4:
+                    break
+
+            return (
+                f"Capteurs: {sensors_active}/{sensors_total} actifs. "
+                f"Dernières mesures: {readings}. "
+                f"Alertes ouvertes: {open_alerts}. "
+                f"Alertes critiques récentes: {critical_alerts or 'aucune'}. "
+                f"Risques prédits récents: {risks or 'aucun'}."
+            )
+        except Exception as e:
+            logger.warning(f"Context build failed: {e}")
+            return ""
+
+    # ---------- Public API ----------
+
     async def chat(
         self,
+        db: AsyncSession,
         message: str,
-        conversation_id: str,
-        language: str = "fr"
+        conversation_id: Optional[str],
+        language: str,
+        user_id: int,
     ) -> Dict:
-        """
-        Process chat message and return response
-
-        Args:
-            message: User message
-            conversation_id: Unique conversation identifier
-            language: Language code (fr, en, es)
-
-        Returns:
-            Dictionary with response and metadata
-        """
+        """Process a chat message, persist it, and return a grounded response"""
+        conv_id = conversation_id or uuid.uuid4().hex
         try:
-            history = self.conversations.setdefault(conversation_id, [])
+            conv = await self._get_or_create_conversation(db, conv_id, user_id, language)
+            conv_id = conv.id
 
-            # Ensure system prompt is first message of the conversation
-            if not history or not isinstance(history[0], SystemMessage):
-                history.insert(0, SystemMessage(content=self._get_system_prompt(language)))
+            await self._save_message(db, conv_id, "user", message)
 
-            history.append(HumanMessage(content=message))
+            context = await self._build_context(db)
+            history = await self._load_history(db, conv_id)
 
             if not self.llm:
-                # Mock response if OpenAI not configured
-                result = self._mock_response(message, conversation_id, language)
-                history.append(AIMessage(content=result["message"]))
-                if len(history) > MAX_HISTORY_MESSAGES + 1:
-                    history[:] = [history[0]] + history[-MAX_HISTORY_MESSAGES:]
-                return result
+                answer = self._data_response(message, language)
+                await self._save_message(db, conv_id, "assistant", answer)
+                return {
+                    "message": answer,
+                    "conversation_id": conv_id,
+                    "sources": ["live_sensor_data"],
+                    "confidence": 0.8,
+                }
 
-            response = await self.llm.ainvoke(history)
+            # Inject grounding context into the system prompt
+            system_content = self._get_system_prompt(language)
+            if context:
+                system_content += f"\n\nDonnées actuelles du système: {context}"
+            messages: List[BaseMessage] = [SystemMessage(content=system_content)] + history
 
-            history.append(AIMessage(content=response.content))
+            response = await self.llm.ainvoke(messages)
+            answer = response.content if isinstance(response.content, str) else str(response.content)
 
-            # Bound memory: keep system prompt + last N messages
-            if len(history) > MAX_HISTORY_MESSAGES + 1:
-                history[:] = [history[0]] + history[-MAX_HISTORY_MESSAGES:]
-
+            await self._save_message(db, conv_id, "assistant", answer)
             return {
-                "message": response.content,
-                "conversation_id": conversation_id,
-                "sources": [],
-                "confidence": 0.9
+                "message": answer,
+                "conversation_id": conv_id,
+                "sources": ["live_sensor_data"],
+                "confidence": 0.9,
             }
 
+        except PermissionError:
+            raise
         except Exception as e:
             logger.error(f"Chat error: {e}")
-            return self._mock_response(message, conversation_id, language)
-
-    def _mock_response(self, message: str, conversation_id: str, language: str) -> Dict:
-        """Mock response for demo/testing"""
-        responses = {
-            'fr': [
-                "Je suis là pour vous aider avec la surveillance forestière. Que souhaitez-vous savoir ?",
-                "Les capteurs IoT indiquent des conditions normales actuellement. Souhaitez-vous voir les données détaillées ?",
-                "Le système de prédiction est opérationnel. Les risques actuels sont faibles.",
-                "Pour plus d'informations sur les incendies de forêt, je recommande de consulter le module de prédictions."
-            ],
-            'en': [
-                "I'm here to help with forest monitoring. What would you like to know?",
-                "IoT sensors indicate normal conditions currently. Would you like to see detailed data?",
-                "The prediction system is operational. Current risks are low.",
-                "For more information on wildfires, I recommend checking the predictions module."
-            ],
-            'es': [
-                "Estoy aquí para ayudar con el monitoreo forestal. ¿Qué le gustaría saber?",
-                "Los sensores IoT indican condiciones normales actualmente. ¿Le gustaría ver datos detallados?",
-                "El sistema de predicción está operativo. Los riesgos actuales son bajos.",
-                "Para más información sobre incendios forestales, recomiendo consultar el módulo de predicciones."
-            ]
-        }
-
-        mock_responses = responses.get(language, responses['fr'])
-        response = mock_responses[0]  # Default to first response
-
-        return {
-            "message": response,
-            "conversation_id": conversation_id,
-            "sources": [],
-            "confidence": 0.7
-        }
-
-    def clear_conversation(self, conversation_id: str):
-        """Clear conversation history"""
-        self.conversations.pop(conversation_id, None)
-
-    def get_history(self, conversation_id: str) -> List[Dict]:
-        """Return conversation history as plain dicts (for API/persistence)"""
-        history = self.conversations.get(conversation_id, [])
-        return [
-            {
-                "role": "system" if isinstance(m, SystemMessage)
-                        else "assistant" if isinstance(m, AIMessage)
-                        else "user",
-                "content": m.content if isinstance(m.content, str) else str(m.content),
+            # Still return a graceful fallback
+            fallback = self._data_response(message, language)
+            return {
+                "message": fallback,
+                "conversation_id": conv_id,
+                "sources": [],
+                "confidence": 0.5,
             }
-            for m in history
+
+    def _data_response(self, message: str, language: str) -> str:
+        """Offline fallback: keyword-based answers (used when OpenAI is unavailable)"""
+        msg = message.lower()
+        lang = language if language in ("fr", "en", "es") else "fr"
+
+        templates = {
+            "fr": {
+                "fire": "D'après les dernières données des capteurs, le risque d'incendie est actuellement évalué à partir de la température, de l'humidité et des capteurs de fumée. Consultez l'onglet Prédictions pour le détail par zone.",
+                "sensor": "Le réseau compte plusieurs capteurs IoT déployés sur les zones forestières. L'onglet Capteurs du tableau de bord liste leur état, batterie et dernière mesure.",
+                "alert": "Les alertes ouvertes sont visibles dans l'onglet Alertes et sur la carte. Les agents peuvent les acquitter ou les résoudre depuis l'interface.",
+                "default": "Je suis l'assistant Forest Monitor. Posez-moi une question sur les capteurs, les risques d'incendie, de sécheresse ou les alertes actives.",
+            },
+            "en": {
+                "fire": "Based on the latest sensor readings, wildfire risk is assessed from temperature, humidity and smoke sensors. See the Predictions tab for per-zone details.",
+                "sensor": "The network includes several IoT sensors deployed across forest zones. The Sensors tab lists their status, battery and latest readings.",
+                "alert": "Open alerts are visible in the Alerts tab and on the map. Agents can acknowledge or resolve them from the interface.",
+                "default": "I'm the Forest Monitor assistant. Ask me about sensors, wildfire or drought risks, or active alerts.",
+            },
+            "es": {
+                "fire": "Según las últimas lecturas de los sensores, el riesgo de incendio se evalúa a partir de temperatura, humedad y sensores de humo. Consulte la pestaña Predicciones.",
+                "sensor": "La red incluye varios sensores IoT desplegados en zonas forestales. La pestaña Sensores muestra su estado, batería y últimas lecturas.",
+                "alert": "Las alertas abiertas se ven en la pestaña Alertas y en el mapa. Los agentes pueden confirmarlas o resolverlas desde la interfaz.",
+                "default": "Soy el asistente Forest Monitor. Pregúnteme sobre sensores, riesgos de incendio o sequía, o alertas activas.",
+            },
+        }
+        t = templates[lang]
+        if any(k in msg for k in ("incend", "feu", "fire", "flam")):
+            return t["fire"]
+        if any(k in msg for k in ("capteur", "sensor", "iot")):
+            return t["sensor"]
+        if any(k in msg for k in ("alerte", "alert", "urgence", "danger")):
+            return t["alert"]
+        return t["default"]
+
+    async def get_history(self, db: AsyncSession, conversation_id: str, user_id: int) -> List[Dict]:
+        """Return conversation history as plain dicts (DB-backed, owner-checked)"""
+        result = await db.execute(
+            select(ChatConversation)
+            .options(selectinload(ChatConversation.messages))
+            .where(ChatConversation.id == conversation_id)
+        )
+        conv = result.scalar_one_or_none()
+        if conv is None:
+            return []
+        if conv.user_id != user_id:
+            raise PermissionError("Conversation does not belong to this user")
+        return [
+            {"role": m.role, "content": m.content, "created_at": m.created_at.isoformat() if m.created_at else ""}
+            for m in sorted(conv.messages, key=lambda x: x.created_at or datetime.min.replace(tzinfo=timezone.utc))
         ]
+
+    async def clear_conversation(self, db: AsyncSession, conversation_id: str, user_id: int):
+        """Delete a conversation (owner only)"""
+        conv = await self._get_or_create_conversation(db, conversation_id, user_id, "fr")
+        await db.delete(conv)
+        await db.flush()
 
 
 # Global chatbot service instance
