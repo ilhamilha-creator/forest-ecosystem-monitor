@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.ml.prediction_service import ml_prediction_service
 from app.models.prediction import Prediction
 from app.models.sensor import Sensor, SensorReading
 from app.schemas.prediction import PredictionRequest
@@ -112,22 +113,36 @@ async def run_prediction(
     features = await _latest_readings_by_type(db)
     types = request.disaster_types or DISASTER_TYPES
 
-    # Use nearest sensor location if provided, else request coords
-    lat = request.location_lat
-    lon = request.location_lon
+    # Map sensor-type keys to ML feature names
+    ml_features = {
+        "temperature": features.get("temperature"),
+        "humidity": features.get("humidity"),
+        "wind_speed": features.get("wind_speed"),
+        "rainfall": features.get("rainfall"),
+        "soil_moisture": features.get("soil_moisture"),
+        "smoke_level": features.get("smoke"),
+    }
 
     predictions: List[Prediction] = []
     for dtype in types:
-        probability = _score(features, dtype)
+        # Prefer a trained ML model; fall back to the rule engine
+        ml_result = ml_prediction_service.predict_proba(ml_features, dtype)
+        if ml_result is not None:
+            probability, confidence, model_name = ml_result
+        else:
+            probability = _score(features, dtype)
+            confidence = 0.75
+            model_name = MODEL_NAME
+
         prediction = Prediction(
             disaster_type=dtype,
             probability=round(probability, 4),
             severity=_severity(probability),
-            confidence=0.75,  # rule engine confidence
-            model_name=MODEL_NAME,
+            confidence=confidence,
+            model_name=model_name,
             model_version=MODEL_VERSION,
-            location_lat=lat,
-            location_lon=lon,
+            location_lat=request.location_lat,
+            location_lon=request.location_lon,
             location_radius=request.radius,
             predicted_timestamp=datetime.now(timezone.utc),
             features_used=json.dumps(features),
