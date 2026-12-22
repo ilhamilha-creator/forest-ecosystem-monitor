@@ -1,238 +1,312 @@
 "use client"
 
-import { useState } from "react"
+import { useCallback, useEffect, useState } from "react"
+import { useRouter } from "next/navigation"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Leaf, AlertTriangle, Thermometer, Droplets, Wind, Activity, MessageSquare, Map } from "lucide-react"
+import { Leaf, AlertTriangle, Activity, LogOut, RefreshCw } from "lucide-react"
+import { api } from "@/lib/api"
+import { useAuthStore } from "@/stores/auth"
+
+interface Sensor {
+  id: number
+  name: string
+  sensor_type: string
+  device_id: string
+  location_name?: string | null
+  is_active: boolean
+  battery_level: number
+  last_seen?: string | null
+}
+
+interface Alert {
+  id: number
+  title: string
+  alert_type: string
+  level: string
+  status: string
+  location_name?: string | null
+  triggered_at?: string | null
+}
+
+interface DashboardStats {
+  users?: { total: number }
+  sensors?: { total: number; active: number }
+  readings_last_24h?: number
+  alerts?: { open: number; by_level: Record<string, number> }
+}
+
+const LEVEL_COLORS: Record<string, string> = {
+  info: "bg-blue-50 text-blue-700",
+  warning: "bg-yellow-50 text-yellow-700",
+  critical: "bg-red-50 text-red-700",
+  emergency: "bg-red-100 text-red-900",
+}
 
 export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState("overview")
+  const [sensors, setSensors] = useState<Sensor[]>([])
+  const [alerts, setAlerts] = useState<Alert[]>([])
+  const [stats, setStats] = useState<DashboardStats | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const { user, logout } = useAuthStore()
+  const router = useRouter()
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const [sensorsRes, alertsRes, dashRes] = await Promise.allSettled([
+        api.get("/sensors/", { params: { limit: 50 } }),
+        api.get("/alerts/", { params: { limit: 10 } }),
+        api.get("/admin/dashboard"),
+      ])
+      if (sensorsRes.status === "fulfilled") setSensors(sensorsRes.value.data.items)
+      if (alertsRes.status === "fulfilled") setAlerts(alertsRes.value.data.items)
+      if (dashRes.status === "fulfilled") setStats(dashRes.value.data)
+      if (sensorsRes.status === "rejected" && alertsRes.status === "rejected") {
+        setError("Impossible de charger les données")
+      }
+    } catch {
+      setError("Erreur de connexion au serveur")
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!user) {
+      router.push("/login")
+      return
+    }
+    load()
+  }, [user, router, load])
+
+  const handleLogout = () => {
+    logout()
+    router.push("/login")
+  }
+
+  const activeAlerts = alerts.filter((a) => a.status === "open" || a.status === "acknowledged")
+  const openCount = stats?.alerts?.open ?? activeAlerts.length
+
+  const tabs = [
+    ["overview", "Vue d'ensemble"],
+    ["sensors", "Capteurs"],
+    ["predictions", "Prédictions"],
+    ["alerts", "Alertes"],
+    ["map", "Carte"],
+    ["chatbot", "Chatbot"],
+  ] as const
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
-      {/* Header */}
       <header className="border-b bg-white dark:bg-gray-800 sticky top-0 z-50">
         <div className="container mx-auto px-4 py-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Leaf className="h-8 w-8 text-green-600" />
-            <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
-              Forest Monitor
-            </h1>
+            <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Forest Monitor</h1>
           </div>
           <nav className="flex gap-4 items-center">
-            <Button variant="ghost">Notifications</Button>
-            <Button variant="ghost">Profil</Button>
-            <Button variant="destructive">Déconnexion</Button>
+            <span className="text-sm text-gray-600 dark:text-gray-300">
+              {user?.full_name || user?.username} <span className="text-xs text-gray-400">({user?.role})</span>
+            </span>
+            <Button variant="ghost" size="sm" onClick={load} title="Actualiser">
+              <RefreshCw className="h-4 w-4" />
+            </Button>
+            <Button variant="destructive" size="sm" onClick={handleLogout}>
+              <LogOut className="h-4 w-4 mr-1" /> Déconnexion
+            </Button>
           </nav>
         </div>
       </header>
 
       <div className="container mx-auto px-4 py-8">
-        {/* Tabs */}
         <div className="flex gap-2 mb-8 overflow-x-auto">
-          <Button
-            variant={activeTab === "overview" ? "default" : "outline"}
-            onClick={() => setActiveTab("overview")}
-          >
-            Vue d'ensemble
-          </Button>
-          <Button
-            variant={activeTab === "sensors" ? "default" : "outline"}
-            onClick={() => setActiveTab("sensors")}
-          >
-            Capteurs
-          </Button>
-          <Button
-            variant={activeTab === "predictions" ? "default" : "outline"}
-            onClick={() => setActiveTab("predictions")}
-          >
-            Prédictions
-          </Button>
-          <Button
-            variant={activeTab === "alerts" ? "default" : "outline"}
-            onClick={() => setActiveTab("alerts")}
-          >
-            Alertes
-          </Button>
-          <Button
-            variant={activeTab === "map" ? "default" : "outline"}
-            onClick={() => setActiveTab("map")}
-          >
-            Carte
-          </Button>
-          <Button
-            variant={activeTab === "chatbot" ? "default" : "outline"}
-            onClick={() => setActiveTab("chatbot")}
-          >
-            Chatbot
-          </Button>
+          {tabs.map(([id, label]) => (
+            <Button
+              key={id}
+              variant={activeTab === id ? "default" : "outline"}
+              onClick={() => setActiveTab(id)}
+            >
+              {label}
+            </Button>
+          ))}
         </div>
 
-        {/* Overview Tab */}
-        {activeTab === "overview" && (
+        {error && (
+          <div className="mb-6 p-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg">
+            {error}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="grid md:grid-cols-4 gap-6">
+            {[...Array(4)].map((_, i) => (
+              <Card key={i} className="animate-pulse">
+                <CardHeader className="pb-2"><div className="h-4 bg-gray-200 rounded w-2/3" /></CardHeader>
+                <CardContent><div className="h-8 bg-gray-200 rounded w-1/2" /></CardContent>
+              </Card>
+            ))}
+          </div>
+        ) : activeTab === "overview" ? (
           <div className="space-y-6">
-            {/* Stats Cards */}
             <div className="grid md:grid-cols-4 gap-6">
               <Card>
                 <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">Température Moyenne</CardTitle>
-                  <Thermometer className="h-4 w-4 text-orange-500" />
+                  <CardTitle className="text-sm font-medium">Capteurs Actifs</CardTitle>
+                  <Activity className="h-4 w-4 text-green-500" />
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold">28.5°C</div>
-                  <p className="text-xs text-muted-foreground">+2.3% vs hier</p>
+                  <div className="text-2xl font-bold">{stats?.sensors?.active ?? sensors.filter(s => s.is_active).length}</div>
+                  <p className="text-xs text-muted-foreground">{stats?.sensors?.total ?? sensors.length} au total</p>
                 </CardContent>
               </Card>
-
               <Card>
                 <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">Humidité</CardTitle>
-                  <Droplets className="h-4 w-4 text-blue-500" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold">65%</div>
-                  <p className="text-xs text-muted-foreground">-5% vs hier</p>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">Vitesse Vent</CardTitle>
-                  <Wind className="h-4 w-4 text-gray-500" />
-                </CardHeader>
-                <CardContent>
-                  <div className="text-2xl font-bold">12 km/h</div>
-                  <p className="text-xs text-muted-foreground">Direction: NE</p>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">Alertes Actives</CardTitle>
+                  <CardTitle className="text-sm font-medium">Alertes Ouvertes</CardTitle>
                   <AlertTriangle className="h-4 w-4 text-red-500" />
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold">3</div>
-                  <p className="text-xs text-muted-foreground">1 critique</p>
+                  <div className="text-2xl font-bold">{openCount}</div>
+                  <p className="text-xs text-muted-foreground">
+                    {stats?.alerts?.by_level ? Object.entries(stats.alerts.by_level).map(([k, v]) => `${v} ${k}`).join(", ") || "aucune" : "par niveau"}
+                  </p>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                  <CardTitle className="text-sm font-medium">Lectures 24h</CardTitle>
+                  <Activity className="h-4 w-4 text-blue-500" />
+                </CardHeader>
+                <CardContent>
+                  <div className="text-2xl font-bold">{stats?.readings_last_24h ?? "—"}</div>
+                  <p className="text-xs text-muted-foreground">points de mesure</p>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                  <CardTitle className="text-sm font-medium">Utilisateurs</CardTitle>
+                  <Leaf className="h-4 w-4 text-emerald-500" />
+                </CardHeader>
+                <CardContent>
+                  <div className="text-2xl font-bold">{stats?.users?.total ?? "—"}</div>
+                  <p className="text-xs text-muted-foreground">comptes enregistrés</p>
                 </CardContent>
               </Card>
             </div>
 
-            {/* Recent Activity */}
             <Card>
               <CardHeader>
-                <CardTitle>Activité Récente</CardTitle>
-                <CardDescription>Dernières mises à jour des capteurs et alertes</CardDescription>
+                <CardTitle>Alertes récentes</CardTitle>
+                <CardDescription>Dernières alertes environnementales</CardDescription>
               </CardHeader>
               <CardContent>
-                <div className="space-y-4">
-                  <div className="flex items-center gap-4 p-4 bg-red-50 dark:bg-red-900/20 rounded-lg">
-                    <AlertTriangle className="h-5 w-5 text-red-500" />
-                    <div className="flex-1">
-                      <p className="font-medium">Alerte Critique - Capteur #45</p>
-                      <p className="text-sm text-muted-foreground">Température élevée détectée (45°C)</p>
-                    </div>
-                    <span className="text-sm text-muted-foreground">Il y a 5 min</span>
+                {alerts.length === 0 ? (
+                  <p className="text-center py-8 text-muted-foreground">Aucune alerte pour le moment</p>
+                ) : (
+                  <div className="space-y-3">
+                    {alerts.slice(0, 5).map((a) => (
+                      <div key={a.id} className="flex items-center gap-4 p-3 rounded-lg border">
+                        <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0" />
+                        <div className="flex-1 min-w-0">
+                          <p className="font-medium truncate">{a.title}</p>
+                          <p className="text-sm text-muted-foreground">
+                            {a.location_name || "—"} · {new Date(a.triggered_at || "").toLocaleString("fr-FR")}
+                          </p>
+                        </div>
+                        <span className={`text-xs px-2 py-1 rounded-full ${LEVEL_COLORS[a.level] || "bg-gray-100"}`}>
+                          {a.level}
+                        </span>
+                      </div>
+                    ))}
                   </div>
-
-                  <div className="flex items-center gap-4 p-4 bg-yellow-50 dark:bg-yellow-900/20 rounded-lg">
-                    <Activity className="h-5 w-5 text-yellow-500" />
-                    <div className="flex-1">
-                      <p className="font-medium">Prédiction - Risque Incendie Élevé</p>
-                      <p className="text-sm text-muted-foreground">Zone Nord: probabilité 78%</p>
-                    </div>
-                    <span className="text-sm text-muted-foreground">Il y a 15 min</span>
-                  </div>
-
-                  <div className="flex items-center gap-4 p-4 bg-green-50 dark:bg-green-900/20 rounded-lg">
-                    <Thermometer className="h-5 w-5 text-green-500" />
-                    <div className="flex-1">
-                      <p className="font-medium">Capteur #12 - Normal</p>
-                      <p className="text-sm text-muted-foreground">Tous les paramètres dans les normes</p>
-                    </div>
-                    <span className="text-sm text-muted-foreground">Il y a 30 min</span>
-                  </div>
-                </div>
+                )}
               </CardContent>
             </Card>
           </div>
-        )}
-
-        {/* Sensors Tab */}
-        {activeTab === "sensors" && (
+        ) : activeTab === "sensors" ? (
           <Card>
             <CardHeader>
               <CardTitle>Capteurs IoT</CardTitle>
-              <CardDescription>Vue d'ensemble de tous les capteurs déployés</CardDescription>
+              <CardDescription>{sensors.length} capteur(s) enregistré(s)</CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="text-center py-12 text-muted-foreground">
-                <Activity className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                <p>Module capteurs en cours de développement...</p>
-              </div>
+              {sensors.length === 0 ? (
+                <p className="text-center py-12 text-muted-foreground">Aucun capteur</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b text-left text-muted-foreground">
+                        <th className="py-2 pr-4">Nom</th>
+                        <th className="py-2 pr-4">Type</th>
+                        <th className="py-2 pr-4">Device ID</th>
+                        <th className="py-2 pr-4">Localisation</th>
+                        <th className="py-2 pr-4">Batterie</th>
+                        <th className="py-2">Statut</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sensors.map((s) => (
+                        <tr key={s.id} className="border-b last:border-0">
+                          <td className="py-2 pr-4 font-medium">{s.name}</td>
+                          <td className="py-2 pr-4">{s.sensor_type}</td>
+                          <td className="py-2 pr-4 font-mono text-xs">{s.device_id}</td>
+                          <td className="py-2 pr-4">{s.location_name || "—"}</td>
+                          <td className="py-2 pr-4">{Math.round(s.battery_level)}%</td>
+                          <td className="py-2">
+                            <span className={`text-xs px-2 py-1 rounded-full ${s.is_active ? "bg-green-100 text-green-700" : "bg-gray-200 text-gray-600"}`}>
+                              {s.is_active ? "actif" : "inactif"}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </CardContent>
           </Card>
-        )}
-
-        {/* Predictions Tab */}
-        {activeTab === "predictions" && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Prédictions IA</CardTitle>
-              <CardDescription>Modèles de Machine Learning pour prédiction des risques</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="text-center py-12 text-muted-foreground">
-                <Activity className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                <p>Module prédictions en cours de développement...</p>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Alerts Tab */}
-        {activeTab === "alerts" && (
+        ) : activeTab === "alerts" ? (
           <Card>
             <CardHeader>
               <CardTitle>Alertes</CardTitle>
-              <CardDescription>Historique et gestion des alertes environnementales</CardDescription>
+              <CardDescription>{alerts.length} alerte(s) récente(s)</CardDescription>
             </CardHeader>
             <CardContent>
-              <div className="text-center py-12 text-muted-foreground">
-                <AlertTriangle className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                <p>Module alertes en cours de développement...</p>
-              </div>
+              {alerts.length === 0 ? (
+                <p className="text-center py-12 text-muted-foreground">Aucune alerte</p>
+              ) : (
+                <div className="space-y-3">
+                  {alerts.map((a) => (
+                    <div key={a.id} className="flex items-center gap-4 p-3 rounded-lg border">
+                      <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <p className="font-medium truncate">{a.title}</p>
+                        <p className="text-sm text-muted-foreground">
+                          {a.alert_type} · {a.location_name || "—"} · {new Date(a.triggered_at || "").toLocaleString("fr-FR")}
+                        </p>
+                      </div>
+                      <span className={`text-xs px-2 py-1 rounded-full ${LEVEL_COLORS[a.level] || "bg-gray-100"}`}>{a.level}</span>
+                      <span className="text-xs px-2 py-1 rounded-full bg-gray-100">{a.status}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </CardContent>
           </Card>
-        )}
-
-        {/* Map Tab */}
-        {activeTab === "map" && (
+        ) : (
           <Card>
             <CardHeader>
-              <CardTitle>Carte Interactive</CardTitle>
-              <CardDescription>Visualisation spatiale des capteurs et risques</CardDescription>
+              <CardTitle className="capitalize">{tabs.find(([id]) => id === activeTab)?.[1]}</CardTitle>
+              <CardDescription>Module en cours de développement</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="text-center py-12 text-muted-foreground">
-                <Map className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                <p>Module carte en cours de développement...</p>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Chatbot Tab */}
-        {activeTab === "chatbot" && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Assistant IA</CardTitle>
-              <CardDescription>Chatbot intelligent pour questions environnementales</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="text-center py-12 text-muted-foreground">
-                <MessageSquare className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                <p>Module chatbot en cours de développement...</p>
+                <Activity className="h-12 w-12 mx-auto mb-4 opacity-50" />
+                <p>Cette section sera connectée à l'API dans la prochaine itération.</p>
               </div>
             </CardContent>
           </Card>

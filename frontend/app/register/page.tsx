@@ -1,10 +1,12 @@
 "use client"
 
 import { useState } from "react"
+import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Leaf } from "lucide-react"
+import { api } from "@/lib/api"
 
 export default function RegisterPage() {
   const [formData, setFormData] = useState({
@@ -15,14 +17,32 @@ export default function RegisterPage() {
     fullName: ""
   })
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const router = useRouter()
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setError(null)
     if (formData.password !== formData.confirmPassword) {
-      alert("Les mots de passe ne correspondent pas")
+      setError("Les mots de passe ne correspondent pas")
       return
     }
-    // TODO: Implement registration logic
-    console.log("Register:", formData)
+    setLoading(true)
+    try {
+      await api.post("/auth/register", {
+        email: formData.email,
+        username: formData.username,
+        password: formData.password,
+        full_name: formData.fullName || null,
+      })
+      router.push("/login")
+    } catch (err: any) {
+      const detail = err?.response?.data?.detail
+      setError(Array.isArray(detail) ? detail[0]?.msg || "Erreur de validation" : detail || "Erreur lors de l'inscription")
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -39,6 +59,11 @@ export default function RegisterPage() {
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
+            {error && (
+              <div className="p-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg">
+                {error}
+              </div>
+            )}
             <div className="space-y-2">
               <label htmlFor="fullName" className="text-sm font-medium">
                 Nom complet
@@ -116,8 +141,8 @@ export default function RegisterPage() {
               />
             </div>
 
-            <Button type="submit" className="w-full bg-green-600 hover:bg-green-700">
-              Créer mon compte
+            <Button type="submit" className="w-full bg-green-600 hover:bg-green-700" disabled={loading}>
+              {loading ? "Création..." : "Créer mon compte"}
             </Button>
 
             <div className="text-center text-sm">

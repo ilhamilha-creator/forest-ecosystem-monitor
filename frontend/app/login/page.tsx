@@ -1,55 +1,93 @@
 "use client"
 
-import { useState } from "react"
-import { useRouter } from "next/navigation"
+import { Suspense, useState } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Leaf } from "lucide-react"
+import { api } from "@/lib/api"
+import { useAuthStore } from "@/stores/auth"
+
+interface TokenResponse {
+  access_token: string
+  refresh_token: string
+  token_type: string
+  expires_in: number
+}
 
 export default function LoginPage() {
-  const [email, setEmail] = useState("")
+  return (
+    <Suspense>
+      <LoginForm />
+    </Suspense>
+  )
+}
+
+function LoginForm() {
+  const [username, setUsername] = useState("")
   const [password, setPassword] = useState("")
+  const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const router = useRouter()
+  const searchParams = useSearchParams()
+  const redirect = searchParams.get("redirect") || "/dashboard"
+  const setAuth = useAuthStore((s) => s.setAuth)
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setError(null)
     setLoading(true)
 
-    // Simulation de connexion (mock)
-    setTimeout(() => {
+    try {
+      // OAuth2 password flow -> /auth/login (expects form-urlencoded)
+      const body = new URLSearchParams({ username, password })
+      const { data: tokens } = await api.post<TokenResponse>("/auth/login", body)
+
+      localStorage.setItem("access_token", tokens.access_token)
+      localStorage.setItem("refresh_token", tokens.refresh_token)
+      document.cookie = `access_token=${tokens.access_token}; path=/; max-age=${tokens.expires_in}; SameSite=Lax`
+
+      const { data: user } = await api.get("/auth/me")
+      setAuth(user, tokens.access_token, tokens.refresh_token)
+      router.push(redirect)
+    } catch (err: any) {
+      setError(err?.response?.status === 401
+        ? "Identifiants incorrects"
+        : "Erreur de connexion au serveur")
+    } finally {
       setLoading(false)
-      // Rediriger vers le dashboard
-      router.push("/dashboard")
-    }, 1000)
+    }
   }
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-green-50 via-emerald-50 to-teal-50 dark:from-gray-900 dark:via-gray-800 dark:to-gray-900 flex items-center justify-center p-4 bg-forest-pattern">
-      <Card className="w-full max-w-md border-2 border-green-100 dark:border-green-900 bg-white/80 dark:bg-gray-800/80 backdrop-blur-sm shadow-xl animate-scale-in">
+      <Card className="w-full max-w-md border-2 border-green-100 dark:border-green-900 bg-white/80 dark:bg-gray-800/80 backdrop-blur-sm shadow-xl">
         <CardHeader className="text-center">
           <div className="flex justify-center mb-4">
-            <Leaf className="h-12 w-12 text-green-600 animate-pulse-glow" />
+            <Leaf className="h-12 w-12 text-green-600" />
           </div>
           <CardTitle className="text-2xl">Connexion</CardTitle>
-          <CardDescription>
-            Accédez à votre tableau de bord Forest Monitor
-          </CardDescription>
+          <CardDescription>Accédez à votre tableau de bord Forest Monitor</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">
+            {error && (
+              <div className="p-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg">
+                {error}
+              </div>
+            )}
             <div className="space-y-2">
-              <label htmlFor="email" className="text-sm font-medium text-gray-900 dark:text-white">
-                Email
+              <label htmlFor="username" className="text-sm font-medium text-gray-900 dark:text-white">
+                Nom d'utilisateur
               </label>
               <input
-                id="email"
-                type="email"
-                placeholder="votre@email.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-4 py-3 border-2 border-gray-200 dark:border-gray-700 rounded-xl focus:outline-none focus:border-green-500 dark:focus:border-green-500 bg-white dark:bg-gray-900 text-gray-900 dark:text-white transition-all"
+                id="username"
+                type="text"
+                placeholder="votre_nom"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className="w-full px-4 py-3 border-2 border-gray-200 dark:border-gray-700 rounded-xl focus:outline-none focus:border-green-500 bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
                 required
               />
             </div>
@@ -64,24 +102,14 @@ export default function LoginPage() {
                 placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-4 py-3 border-2 border-gray-200 dark:border-gray-700 rounded-xl focus:outline-none focus:border-green-500 dark:focus:border-green-500 bg-white dark:bg-gray-900 text-gray-900 dark:text-white transition-all"
+                className="w-full px-4 py-3 border-2 border-gray-200 dark:border-gray-700 rounded-xl focus:outline-none focus:border-green-500 bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
                 required
               />
             </div>
 
-            <div className="flex items-center justify-between text-sm">
-              <label className="flex items-center gap-2 text-gray-600 dark:text-gray-300">
-                <input type="checkbox" className="rounded" />
-                Se souvenir de moi
-              </label>
-              <Link href="/forgot-password" className="text-green-600 hover:underline">
-                Mot de passe oublié?
-              </Link>
-            </div>
-
             <Button
               type="submit"
-              className="w-full bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-lg py-6 shadow-lg hover:shadow-xl transition-all"
+              className="w-full bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 text-lg py-6"
               disabled={loading}
             >
               {loading ? "Connexion..." : "Se connecter"}
@@ -92,10 +120,6 @@ export default function LoginPage() {
               <Link href="/register" className="text-green-600 hover:underline font-medium">
                 S'inscrire
               </Link>
-            </div>
-
-            <div className="text-center text-xs text-gray-500 dark:text-gray-400 pt-4 border-t">
-              <p>Mode démo: utilisez n'importe quel email/mot de passe</p>
             </div>
           </form>
         </CardContent>
