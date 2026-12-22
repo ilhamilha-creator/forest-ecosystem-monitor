@@ -52,9 +52,14 @@ function LoginForm() {
       setAuth(user, tokens.access_token, tokens.refresh_token)
       router.push(redirect)
     } catch (err: any) {
-      setError(err?.response?.status === 401
-        ? "Identifiants incorrects"
-        : "Erreur de connexion au serveur")
+      const detail = err?.response?.data?.detail
+      setError(
+        err?.response?.status === 401
+          ? "Identifiants incorrects"
+          : detail
+            ? `Erreur serveur: ${typeof detail === "string" ? detail : JSON.stringify(detail)}`
+            : "Erreur de connexion au serveur (backend injoignable ?)"
+      )
     } finally {
       setLoading(false)
     }
