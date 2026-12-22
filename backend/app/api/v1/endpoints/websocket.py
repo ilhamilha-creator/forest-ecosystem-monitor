@@ -1,0 +1,52 @@
+"""
+WebSocket Endpoints
+Real-time updates for sensor data and alerts
+"""
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends
+from typing import List
+
+router = APIRouter()
+
+
+class ConnectionManager:
+    """WebSocket connection manager"""
+
+    def __init__(self):
+        self.active_connections: List[WebSocket] = []
+
+    async def connect(self, websocket: WebSocket):
+        """Accept a new WebSocket connection"""
+        await websocket.accept()
+        self.active_connections.append(websocket)
+
+    def disconnect(self, websocket: WebSocket):
+        """Remove a WebSocket connection"""
+        self.active_connections.remove(websocket)
+
+    async def broadcast(self, message: dict):
+        """Broadcast a message to all connected clients"""
+        for connection in self.active_connections:
+            try:
+                await connection.send_json(message)
+            except:
+                pass
+
+
+manager = ConnectionManager()
+
+
+@router.websocket("/sensor-updates")
+async def websocket_sensor_updates(websocket: WebSocket):
+    """WebSocket endpoint for real-time sensor updates"""
+    await manager.connect(websocket)
+    try:
+        while True:
+            data = await websocket.receive_json()
+            # Process incoming data and broadcast updates
+            await manager.broadcast({
+                "type": "sensor_update",
+                "data": data
+            })
+    except WebSocketDisconnect:
+        manager.disconnect(websocket)
