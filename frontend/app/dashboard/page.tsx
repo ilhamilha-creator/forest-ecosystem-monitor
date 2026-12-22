@@ -11,6 +11,7 @@ import { useAuthStore } from "@/stores/auth"
 import { useSensorUpdates } from "@/hooks/useSensorUpdates"
 import PredictionsTab from "@/app/components/dashboard/PredictionsTab"
 import ChatbotTab from "@/app/components/dashboard/ChatbotTab"
+import MapTab from "@/app/components/dashboard/MapTab"
 
 interface Sensor {
   id: number
@@ -322,18 +323,7 @@ export default function DashboardPage() {
         ) : activeTab === "chatbot" ? (
           <ChatbotTab />
         ) : activeTab === "map" ? (
-          <Card>
-            <CardHeader>
-              <CardTitle>Carte des capteurs</CardTitle>
-              <CardDescription>Visualisation géographique — nécessite Mapbox (Phase E-suite)</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="text-center py-12 text-muted-foreground">
-                <Activity className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                <p>La carte interactive arrive prochainement.</p>
-              </div>
-            </CardContent>
-          </Card>
+          <MapTab />
         ) : null}
       </div>
     </div>
