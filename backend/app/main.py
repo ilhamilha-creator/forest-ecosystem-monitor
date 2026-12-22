@@ -50,9 +50,11 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"⚠️ Redis connection failed: {e}")
 
-    # Initialize MQTT connection
+    # Initialize MQTT connection + IoT ingestion pipeline
     from app.iot.mqtt_client import mqtt_manager
+    from app.services.ingestion_service import handle_sensor_message
     try:
+        mqtt_manager.add_message_callback(handle_sensor_message)
         await mqtt_manager.connect()
         logger.info("✅ MQTT broker connected")
     except Exception as e:
