@@ -49,10 +49,20 @@ class Settings(BaseSettings):
     MQTT_PASSWORD: str = "mqtt_password"
     MQTT_TOPIC_PREFIX: str = "forest/sensors"
 
-    # OpenAI / Chatbot
+    # LLM / Chatbot - first configured provider wins
+    # Priority: OpenAI -> xAI (Grok) -> Groq -> Gemini -> Ollama(local)
+    LLM_PROVIDER: str = ""  # auto if empty
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-4-turbo-preview"
-    OPENAI_TEMPERATURE: float = 0.7
+    XAI_API_KEY: str = ""
+    XAI_MODEL: str = "grok-beta"
+    GROQ_API_KEY: str = ""
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-1.5-flash"
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = "llama3.1"
+    LLM_TEMPERATURE: float = 0.7
 
     # ML Models
     MODEL_PATH: str = "./models"

@@ -10,7 +10,6 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -34,20 +33,79 @@ class ChatbotService:
         self._initialize_llm()
 
     def _initialize_llm(self):
-        """Initialize OpenAI LLM"""
+        """Initialize the first configured LLM provider"""
         try:
-            if settings.OPENAI_API_KEY:
-                self.llm = ChatOpenAI(
-                    model=settings.OPENAI_MODEL,
-                    temperature=settings.OPENAI_TEMPERATURE,
-                    api_key=settings.OPENAI_API_KEY,
-                )
-                logger.info("OpenAI LLM initialized")
+            self.llm = self._build_llm()
+            if self.llm:
+                logger.info(f"LLM initialized: {self.provider}")
             else:
-                logger.warning("OpenAI API key not configured - using data-driven responses")
-
+                logger.warning("No LLM API key configured - using data-driven responses")
         except Exception as e:
             logger.error(f"Error initializing LLM: {e}")
+            self.llm = None
+
+    @property
+    def provider(self) -> str:
+        return getattr(self, "_provider", "none")
+
+    def _build_llm(self):
+        """Pick the first available provider. Order: explicit LLM_PROVIDER, then auto."""
+        from langchain_openai import ChatOpenAI
+
+        candidates = []
+        if settings.LLM_PROVIDER:
+            candidates = [settings.LLM_PROVIDER.lower()]
+        else:
+            candidates = ["openai", "xai", "groq", "gemini", "ollama"]
+
+        for name in candidates:
+            try:
+                if name == "openai" and settings.OPENAI_API_KEY:
+                    self._provider = "openai"
+                    return ChatOpenAI(
+                        model=settings.OPENAI_MODEL,
+                        temperature=settings.LLM_TEMPERATURE,
+                        api_key=settings.OPENAI_API_KEY,
+                    )
+                if name == "xai" and settings.XAI_API_KEY:
+                    self._provider = "xai (Grok)"
+                    return ChatOpenAI(
+                        model=settings.XAI_MODEL,
+                        temperature=settings.LLM_TEMPERATURE,
+                        api_key=settings.XAI_API_KEY,
+                        base_url="https://api.x.ai/v1",
+                    )
+                if name == "groq" and settings.GROQ_API_KEY:
+                    self._provider = "groq"
+                    return ChatOpenAI(
+                        model=settings.GROQ_MODEL,
+                        temperature=settings.LLM_TEMPERATURE,
+                        api_key=settings.GROQ_API_KEY,
+                        base_url="https://api.groq.com/openai/v1",
+                    )
+                if name == "gemini" and settings.GEMINI_API_KEY:
+                    self._provider = "gemini"
+                    from langchain_google_genai import ChatGoogleGenerativeAI
+                    return ChatGoogleGenerativeAI(
+                        model=settings.GEMINI_MODEL,
+                        temperature=settings.LLM_TEMPERATURE,
+                        google_api_key=settings.GEMINI_API_KEY,
+                    )
+                if name == "ollama":
+                    self._provider = "ollama (local)"
+                    from langchain_ollama import ChatOllama
+                    return ChatOllama(
+                        model=settings.OLLAMA_MODEL,
+                        base_url=settings.OLLAMA_BASE_URL,
+                        temperature=settings.LLM_TEMPERATURE,
+                    )
+            except ImportError as e:
+                logger.warning(f"Provider '{name}' unavailable: {e}")
+                continue
+            except Exception as e:
+                logger.error(f"Provider '{name}' init failed: {e}")
+                continue
+        return None
 
     def _get_system_prompt(self, language: str = "fr") -> str:
         """Get system prompt based on language"""
