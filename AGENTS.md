@@ -54,7 +54,15 @@ npm test
 ### Production
 
 ```bash
-docker-compose -f docker-compose.prod.yml up -d
+cp .env.prod.example .env.prod   # fill in secrets
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
+```
+
+### ML Training
+
+```bash
+cd backend
+python scripts/train_model.py   # trains per-disaster RandomForest -> models/*.joblib
 ```
 
 ## Project Structure
