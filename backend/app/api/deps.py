@@ -80,3 +80,19 @@ async def get_current_admin_user(
             detail="Not enough permissions"
         )
     return current_user
+
+
+def require_roles(*roles: str):
+    """Dependency factory: restrict endpoint to users with one of the given roles"""
+    async def role_checker(
+        current_user: User = Depends(get_current_user)
+    ) -> User:
+        user_role = current_user.role.value if hasattr(current_user.role, "value") else current_user.role
+        if user_role not in roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Requires one of roles: {', '.join(roles)}"
+            )
+        return current_user
+
+    return role_checker
