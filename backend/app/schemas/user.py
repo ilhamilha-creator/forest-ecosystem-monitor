@@ -19,9 +19,14 @@ class UserBase(BaseModel):
     model_config = ConfigDict(use_enum_values=True)
 
 
-class UserCreate(UserBase):
-    """Schema for user creation"""
+class UserCreate(BaseModel):
+    """Schema for user creation (public registration - role is always AGENT)"""
+    email: EmailStr
+    username: str = Field(..., min_length=3, max_length=50)
+    full_name: Optional[str] = None
     password: str = Field(..., min_length=8, max_length=100)
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class UserUpdate(BaseModel):
@@ -70,3 +75,8 @@ class LoginRequest(BaseModel):
     """Login request schema"""
     username: str
     password: str
+
+
+class RefreshTokenRequest(BaseModel):
+    """Refresh token request schema"""
+    refresh_token: str

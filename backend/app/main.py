@@ -3,14 +3,18 @@ Forest Ecosystem Monitoring Platform - Main Application
 FastAPI application with modular architecture
 """
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from sqlalchemy import text
 from contextlib import asynccontextmanager
 import logging
 
 from app.core.config import settings
 from app.core.database import engine, Base
+from app.core.limiter import limiter
 from app.api.deps import get_redis_client
 from app.api.v1.router import api_router
 
@@ -68,11 +72,15 @@ app = FastAPI(
     title=settings.PROJECT_NAME,
     description="Platforme intelligente de surveillance forestière avec IA et IoT",
     version="1.0.0",
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/openapi.json",
+    docs_url="/docs" if settings.DEBUG else None,
+    redoc_url="/redoc" if settings.DEBUG else None,
+    openapi_url="/openapi.json" if settings.DEBUG else None,
     lifespan=lifespan
 )
+
+# Rate limiting
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # Add middleware
 app.add_middleware(
@@ -102,13 +110,28 @@ async def root():
 
 
 @app.get("/health")
-async def health_check():
-    """Health check endpoint"""
-    return {
-        "status": "healthy",
-        "database": "connected",
-        "redis": "connected"
-    }
+async def health_check(request: Request):
+    """Health check endpoint - verifies DB and Redis connectivity"""
+    checks = {"status": "healthy", "database": "down", "redis": "down"}
+
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        checks["database"] = "connected"
+    except Exception as e:
+        logger.warning(f"Health check - database down: {e}")
+        checks["status"] = "degraded"
+
+    try:
+        redis = await get_redis_client()
+        await redis.ping()
+        await redis.aclose()
+        checks["redis"] = "connected"
+    except Exception as e:
+        logger.warning(f"Health check - redis down: {e}")
+        checks["status"] = "degraded"
+
+    return checks
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ Environment-based settings with Pydantic Settings (v1)
 """
 
 from typing import List
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from functools import lru_cache
 
@@ -77,6 +78,18 @@ class Settings(BaseSettings):
         case_sensitive=True,
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def _check_production_secrets(self):
+        """Refuse to start in production with default/insecure secrets"""
+        if self.ENVIRONMENT == "production":
+            if self.SECRET_KEY == "your-secret-key-change-in-production":
+                raise ValueError(
+                    "SECRET_KEY must be set to a strong random value in production"
+                )
+            if self.DEBUG:
+                raise ValueError("DEBUG must be False in production")
+        return self
 
 
 @lru_cache()
