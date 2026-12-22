@@ -13,6 +13,7 @@ from app.api.v1.endpoints import (
     alerts,
     chatbot,
     admin,
+    stats,
     websocket,
 )
 
@@ -25,4 +26,5 @@ api_router.include_router(predictions.router, prefix="/predictions", tags=["Pred
 api_router.include_router(alerts.router, prefix="/alerts", tags=["Alerts"])
 api_router.include_router(chatbot.router, prefix="/chatbot", tags=["Chatbot"])
 api_router.include_router(admin.router, prefix="/admin", tags=["Administration"])
+api_router.include_router(stats.router, prefix="/stats", tags=["Statistics"])
 api_router.include_router(websocket.router, prefix="/ws", tags=["WebSocket"])

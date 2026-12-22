@@ -30,10 +30,9 @@ interface Alert {
 }
 
 interface DashboardStats {
-  users?: { total: number }
   sensors?: { total: number; active: number }
   readings_last_24h?: number
-  alerts?: { open: number; by_level: Record<string, number> }
+  alerts?: { open: number; acknowledged?: number; by_level: Record<string, number> }
 }
 
 const LEVEL_COLORS: Record<string, string> = {
@@ -60,7 +59,7 @@ export default function DashboardPage() {
       const [sensorsRes, alertsRes, dashRes] = await Promise.allSettled([
         api.get("/sensors/", { params: { limit: 50 } }),
         api.get("/alerts/", { params: { limit: 10 } }),
-        api.get("/admin/dashboard"),
+        api.get("/stats/overview"),
       ])
       if (sensorsRes.status === "fulfilled") setSensors(sensorsRes.value.data.items)
       if (alertsRes.status === "fulfilled") setAlerts(alertsRes.value.data.items)
@@ -191,8 +190,8 @@ export default function DashboardPage() {
                   <Leaf className="h-4 w-4 text-emerald-500" />
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold">{stats?.users?.total ?? "—"}</div>
-                  <p className="text-xs text-muted-foreground">comptes enregistrés</p>
+                  <div className="text-2xl font-bold">{stats?.alerts?.acknowledged ?? "—"}</div>
+                  <p className="text-xs text-muted-foreground">alertes acquittées</p>
                 </CardContent>
               </Card>
             </div>
