@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 
-const PROTECTED_PATHS = ["/dashboard"]
+const PROTECTED_PATHS = ["/dashboard", "/admin"]
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
@@ -18,5 +18,5 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*"],
+  matcher: ["/dashboard/:path*", "/admin/:path*"],
 }

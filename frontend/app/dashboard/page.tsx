@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
+import Link from "next/link"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Leaf, AlertTriangle, Activity, LogOut, RefreshCw } from "lucide-react"
@@ -108,6 +109,11 @@ export default function DashboardPage() {
             <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Forest Monitor</h1>
           </div>
           <nav className="flex gap-4 items-center">
+            {user?.role === "admin" && (
+              <Link href="/admin" className="text-sm text-green-600 hover:underline font-medium">
+                Administration
+              </Link>
+            )}
             <span className="text-sm text-gray-600 dark:text-gray-300">
               {user?.full_name || user?.username} <span className="text-xs text-gray-400">({user?.role})</span>
             </span>
