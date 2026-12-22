@@ -8,6 +8,9 @@ import { Button } from "@/components/ui/button"
 import { Leaf, AlertTriangle, Activity, LogOut, RefreshCw } from "lucide-react"
 import { api } from "@/lib/api"
 import { useAuthStore } from "@/stores/auth"
+import { useSensorUpdates } from "@/hooks/useSensorUpdates"
+import PredictionsTab from "@/app/components/dashboard/PredictionsTab"
+import ChatbotTab from "@/app/components/dashboard/ChatbotTab"
 
 interface Sensor {
   id: number
@@ -52,6 +55,12 @@ export default function DashboardPage() {
   const [error, setError] = useState<string | null>(null)
   const { user, logout } = useAuthStore()
   const router = useRouter()
+  const { connected: wsConnected } = useSensorUpdates(
+    (event) => {
+      if (event.type === "alert" || event.type === "prediction") load()
+    },
+    !!user
+  )
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -120,6 +129,12 @@ export default function DashboardPage() {
             <Button variant="ghost" size="sm" onClick={load} title="Actualiser">
               <RefreshCw className="h-4 w-4" />
             </Button>
+            <span
+              className={`text-xs px-2 py-1 rounded-full ${wsConnected ? "bg-green-100 text-green-700" : "bg-gray-200 text-gray-500"}`}
+              title="Flux temps réel"
+            >
+              {wsConnected ? "Live" : "Hors ligne"}
+            </span>
             <Button variant="destructive" size="sm" onClick={handleLogout}>
               <LogOut className="h-4 w-4 mr-1" /> Déconnexion
             </Button>
@@ -192,12 +207,12 @@ export default function DashboardPage() {
               </Card>
               <Card>
                 <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">Utilisateurs</CardTitle>
+                  <CardTitle className="text-sm font-medium">Alertes acquittées</CardTitle>
                   <Leaf className="h-4 w-4 text-emerald-500" />
                 </CardHeader>
                 <CardContent>
                   <div className="text-2xl font-bold">{stats?.alerts?.acknowledged ?? "—"}</div>
-                  <p className="text-xs text-muted-foreground">alertes acquittées</p>
+                  <p className="text-xs text-muted-foreground">traitées par les agents</p>
                 </CardContent>
               </Card>
             </div>
@@ -302,20 +317,24 @@ export default function DashboardPage() {
               )}
             </CardContent>
           </Card>
-        ) : (
+        ) : activeTab === "predictions" ? (
+          <PredictionsTab />
+        ) : activeTab === "chatbot" ? (
+          <ChatbotTab />
+        ) : activeTab === "map" ? (
           <Card>
             <CardHeader>
-              <CardTitle className="capitalize">{tabs.find(([id]) => id === activeTab)?.[1]}</CardTitle>
-              <CardDescription>Module en cours de développement</CardDescription>
+              <CardTitle>Carte des capteurs</CardTitle>
+              <CardDescription>Visualisation géographique — nécessite Mapbox (Phase E-suite)</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="text-center py-12 text-muted-foreground">
                 <Activity className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                <p>Cette section sera connectée à l'API dans la prochaine itération.</p>
+                <p>La carte interactive arrive prochainement.</p>
               </div>
             </CardContent>
           </Card>
-        )}
+        ) : null}
       </div>
     </div>
   )

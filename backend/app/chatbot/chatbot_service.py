@@ -94,10 +94,6 @@ Si no conoces la respuesta, dilo honestamente."""
             Dictionary with response and metadata
         """
         try:
-            if not self.llm:
-                # Mock response if OpenAI not configured
-                return self._mock_response(message, conversation_id, language)
-
             history = self.conversations.setdefault(conversation_id, [])
 
             # Ensure system prompt is first message of the conversation
@@ -105,6 +101,14 @@ Si no conoces la respuesta, dilo honestamente."""
                 history.insert(0, SystemMessage(content=self._get_system_prompt(language)))
 
             history.append(HumanMessage(content=message))
+
+            if not self.llm:
+                # Mock response if OpenAI not configured
+                result = self._mock_response(message, conversation_id, language)
+                history.append(AIMessage(content=result["message"]))
+                if len(history) > MAX_HISTORY_MESSAGES + 1:
+                    history[:] = [history[0]] + history[-MAX_HISTORY_MESSAGES:]
+                return result
 
             response = await self.llm.ainvoke(history)
 

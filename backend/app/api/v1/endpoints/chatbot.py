@@ -3,28 +3,39 @@ Chatbot Endpoints
 """
 
 from fastapi import APIRouter, Depends
-from sqlalchemy.ext.asyncio import AsyncSession
-from app.core.database import get_db
+
 from app.api.deps import get_current_user
+from app.chatbot.chatbot_service import chatbot_service
 from app.models.user import User
+from app.schemas.chatbot import ChatHistory, ChatRequest, ChatResponse
 
 router = APIRouter()
 
 
-@router.post("/chat")
+@router.post("/chat", response_model=ChatResponse)
 async def chat(
+    request: ChatRequest,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
 ):
     """Chat with the AI assistant"""
-    return {"message": "Chatbot endpoint - to be implemented"}
+    conversation_id = request.conversation_id or f"user-{current_user.id}-{request.language}"
+    result = await chatbot_service.chat(
+        message=request.message,
+        conversation_id=conversation_id,
+        language=request.language,
+    )
+    return ChatResponse(**result)
 
 
-@router.get("/history/{conversation_id}")
+@router.get("/history/{conversation_id}", response_model=ChatHistory)
 async def get_chat_history(
     conversation_id: str,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
 ):
-    """Get chat history"""
-    return {"message": f"Chat history for {conversation_id} - to be implemented"}
+    """Get chat history for a conversation"""
+    messages = chatbot_service.get_history(conversation_id)
+    return ChatHistory(
+        conversation_id=conversation_id,
+        messages=messages,
+        created_at="",
+    )
